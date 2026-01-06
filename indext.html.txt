@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Mace PvP Trainer 3D</title>
+<style>
+body { margin:0; overflow:hidden; background:black; }
+#hotbar {
+ position:fixed;
+ bottom:20px;
+ left:50%;
+ transform:translateX(-50%);
+ display:flex;
+ gap:6px;
+}
+.slot {
+ width:40px;
+ height:40px;
+ border:2px solid white;
+ color:white;
+ text-align:center;
+ line-height:40px;
+ font-family:sans-serif;
+}
+.active { background:rgba(255,255,255,0.3); }
+.particle {
+ position:fixed;
+ color:red;
+ font-weight:bold;
+ pointer-events:none;
+}
+</style>
+</head>
+<body>
+
+<div id="hotbar"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script>
+/* ===== SCENE ===== */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer();
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.DirectionalLight(0xffffff,1).position.set(10,20,10));
+
+/* ===== GROUND ===== */
+const ground = new THREE.Mesh(
+ new THREE.BoxGeometry(200,1,200),
+ new THREE.MeshStandardMaterial({color:0x228b22})
+);
+ground.position.y = -0.5;
+scene.add(ground);
+
+/* ===== PLAYER ===== */
+const player = {
+ pos:new THREE.Vector3(0,2,0),
+ vel:new THREE.Vector3(),
+ onGround:false,
+ fallStart:2
+};
+
+/* ===== BOT ===== */
+const bot = new THREE.Mesh(
+ new THREE.BoxGeometry(1,2,1),
+ new THREE.MeshStandardMaterial({color:0xff0000})
+);
+bot.position.set(5,1,0);
+scene.add(bot);
+
+let botHP = 40;
+const armor = 0.6;
+
+/* ===== INPUT ===== */
+const keys = {};
+let sprint=false,lastW=0;
+let yaw=0,pitch=0;
+
+document.addEventListener("keydown",e=>{
+ keys[e.key.toLowerCase()] = true;
+ if(e.key==="w"){
+  const t=Date.now();
+  if(t-lastW<250) sprint=true;
+  lastW=t;
+ }
+});
+
+document.addEventListener("keyup",e=>{
+ keys[e.key.toLowerCase()] = false;
+ if(e.key==="w") sprint=false;
+});
+
+/* ===== MOUSE LOOK ===== */
+document.body.requestPointerLock = document.body.requestPointerLock||document.body.mozRequestPointerLock;
+document.addEventListener("click",()=>document.body.requestPointerLock());
+document.addEventListener("mousemove",e=>{
+ if(document.pointerLockElement){
+  yaw -= e.movementX*0.002;
+  pitch -= e.movementY*0.002;
+  pitch = Math.max(-Math.PI/2,Math.min(Math.PI/2,pitch));
+ }
+});
+
+/* ===== HOTBAR ===== */
+let slot=1;
+const hotbar=document.getElementById("hotbar");
+
+function drawHotbar(){
+ hotbar.innerHTML="";
+ for(let i=1;i<=9;i++){
+  const d=document.createElement("div");
+  d.className="slot"+(i===slot?" active":"");
+  d.innerText=i;
+  hotbar.appendChild(d);
+ }
+}
+drawHotbar();
+
+addEventListener("wheel",e=>{
+ slot+=Math.sign(e.deltaY);
+ if(slot<1)slot=9;
+ if(slot>9)slot=1;
+ drawHotbar();
+});
+
+addEventListener("keydown",e=>{
+ if(e.key>="1"&&e.key<="9"){
+  slot=+e.key;
+  drawHotbar();
+ }
+});
+
+/* ===== DAMAGE PARTICLES ===== */
+function particle(text){
+ const p=document.createElement("div");
+ p.className="particle";
+ p.innerText=text;
+ p.style.left="50%";
+ p.style.top="50%";
+ document.body.appendChild(p);
+ let y=0,op=1;
+ const id=setInterval(()=>{
+  y+=2; op-=0.05;
+  p.style.transform=`translate(-50%,-${y}px)`;
+  p.style.opacity=op;
+  if(op<=0){clearInterval(id);p.remove();}
+ },16);
+}
+
+/* ===== ATTACK (MACE) ===== */
+document.addEventListener("mousedown",()=>{
+ if(slot!==1) return; // only mace
+ const d = player.pos.distanceTo(bot.position);
+ if(d<3){
+  const fall = Math.max(0, player.fallStart - player.pos.y);
+  let dmg = 6 + fall*0.3;      // Density
+  dmg *= (1 - armor*0.5);     // Breach
+  botHP -= dmg;
+  particle("-"+Math.round(dmg));
+
+  // Wind Burst III
+  player.vel.y = 14;
+ }
+});
+
+/* ===== GAME LOOP ===== */
+function update(){
+ const sp = sprint ? 0.18 : 0.1;
+ const f = new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+ const r = new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+
+ if(keys["w"]) player.vel.add(f.clone().multiplyScalar(sp));
+ if(keys["s"]) player.vel.add(f.clone().multiplyScalar(-sp));
+ if(keys["a"]) player.vel.add(r.clone().multiplyScalar(-sp));
+ if(keys["d"]) player.vel.add(r.clone().multiplyScalar(sp));
+
+ player.vel.y -= 0.5;
+
+ if(keys[" "] && player.onGround){
+  player.vel.y = 10;
+  player.onGround=false;
+  player.fallStart = player.pos.y;
+ }
+
+ player.pos.add(player.vel);
+ player.vel.multiplyScalar(0.85);
+
+ if(player.pos.y < 1){
+  player.pos.y = 1;
+  player.vel.y = 0;
+  player.onGround = true;
+ }
+
+ camera.position.copy(player.pos);
+ camera.rotation.set(pitch,yaw,0);
+
+ if(botHP<=0){
+  botHP=40;
+  bot.position.set(5,1,0);
+ }
+}
+
+function animate(){
+ requestAnimationFrame(animate);
+ update();
+ renderer.render(scene,camera);
+}
+animate();
+
+addEventListener("resize",()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
